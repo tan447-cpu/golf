@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chianan Weed Mapper</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif; }
+    body { margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; background: #f4f6f8; }
+    header {
+      background: #1b5e20; color: white; padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.2); z-index: 1000;
+    }
+    header h1 { margin: 0; font-size: 15px; white-space: nowrap; }
+    .btn-group { display: flex; gap: 5px; }
+    button {
+      border: none; border-radius: 6px; padding: 6px 9px; font-size: 12px;
+      font-weight: bold; cursor: pointer;
+    }
+    .btn-home { background: #a5d6a7; color: #1b5e20; }
+    .btn-gps { background: #ffca28; color: #212121; }
+    .btn-export { background: #ffffff; color: #1b5e20; }
+    .btn-clear { background: #d32f2f; color: white; }
+    #map { flex: 1; width: 100%; z-index: 1; background: #d0d7de; }
+    .panel {
+      background: white; padding: 10px 14px; border-top: 1px solid #ddd;
+      box-shadow: 0 -2px 8px rgba(0,0,0,0.1); z-index: 1000;
+      max-height: 45vh; overflow-y: auto;
+    }
+    .form-row { display: flex; gap: 8px; margin-bottom: 8px; }
+    select, input {
+      width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px;
+    }
+    .btn-save {
+      width: 100%; background: #2e7d32; color: white; padding: 10px; font-size: 15px;
+    }
+    .status-bar { font-size: 12px; color: #555; margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .record-list { margin-top: 10px; border-top: 1px dashed #ccc; padding-top: 8px; }
+    .record-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 6px 0; border-bottom: 1px solid #eee; font-size: 13px;
+    }
+    .tag {
+      display: inline-block; padding: 2px 6px; border-radius: 4px;
+      color: white; font-size: 11px; margin-right: 6px;
+    }
+    .del-link { color: #d32f2f; text-decoration: none; font-weight: bold; padding: 4px 8px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1 id="appTitle"></h1>
+  <div class="btn-group">
+    <button class="btn-home" id="btnHome" onclick="resetToCourse()"></button>
+    <button class="btn-gps" id="btnGps" onclick="locateUser()"></button>
+    <button class="btn-export" id="btnExport" onclick="exportCSV()"></button>
+    <button class="btn-clear" id="btnClear" onclick="clearAll()"></button>
+  </div>
+</header>
+
+<div id="map"></div>
+
+<div class="panel">
+  <div class="status-bar">
+    <span id="coordDisplay"></span>
+    <span id="countDisplay"></span>
+  </div>
+
+  <div class="form-row">
+    <select id="weedType"></select>
+    <select id="holeNum" style="max-width: 115px;"></select>
+  </div>
+
+  <div class="form-row">
+    <select id="zoneType" style="max-width: 120px;"></select>
+    <select id="density" style="max-width: 115px;"></select>
+    <input type="text" id="note" />
+  </div>
+
+  <button class="btn-save" id="btnSave" onclick="addRecord()"></button>
+  <div class="record-list" id="recordList"></div>
+</div>
+<script>
+  const TXT = {
+    title: "\u26F3 \u5609\u5357\u7403\u5834\u96DC\u8349\u5DE1\u6AA2",
+    btnHome: "\u56DE\u7403\u5834",
+    btnGps: "\uD83D\uDCCD \u5B9A\u4F4D",
+    btnExport: "\uD83D\uDCE5 CSV",
+    btnClear: "\u6E05\u7A7A",
+    coordInit: "\u5EA7\u6A19\uFF1A\u9EDE\u64CA\u5730\u5716\u6216\u6309\u300C\u5B9A\u4F4D\u300D",
+    coordPrefix: "\u5EA7\u6A19\uFF1A",
+    coordLoading: "\u6B63\u5728\u53D6\u5F97 GPS \u5B9A\u4F4D...",
+    coordFail: "\u5B9A\u4F4D\u5931\u6557\uFF0C\u8ACB\u76F4\u63A5\u9EDE\u64CA\u5730\u5716\u9078\u9EDE",
+    countPrefix: "\u5DF2\u7D00\u9304\uFF1A",
+    countSuffix: " \u7B46",
+    notePlaceholder: "\u5099\u8A3B\uFF08\u5982\uFF1A\u6C34\u6E9D\u908A\u3001\u5DF2\u62BD\u7A57\uFF09",
+    btnSave: "\u2795 \u65B0\u589E\u6B64\u9EDE\u4F4D\u7D00\u9304",
+    readyPopup: "\u6E96\u5099\u7D00\u9304\u6B64\u4F4D\u7F6E",
+    courseName: "\u5609\u5357\u9AD8\u723E\u592B\u7403\u5834",
+    filePrefix: "\u5609\u5357\u7403\u5834\u96DC\u8349\u5DE1\u6AA2_",
+    noGpsAlert: "\u4F60\u7684\u700F\u89BD\u5668\u4E0D\u652F\u63F4 GPS \u5B9A\u4F4D",
+    gpsErrAlert: "\u7121\u6CD5\u53D6\u5F97\u5B9A\u4F4D\uFF0C\u8ACB\u78BA\u8A8D\u624B\u6A5F\u5DF2\u958B\u555F\u5B9A\u4F4D\u6B0A\u9650\uFF08\u9700\u900F\u904E https:// \u7DB2\u5740\u958B\u555F\uFF09\u3002",
+    noCoordAlert: "\u8ACB\u5148\u6309\u300C\u5B9A\u4F4D\u300D\u6216\u76F4\u63A5\u9EDE\u64CA\u5730\u5716\u9078\u64C7\u4F4D\u7F6E\uFF01",
+    clearConfirm: "\u78BA\u5B9A\u8981\u6E05\u7A7A\u6240\u6709\u5609\u5357\u7403\u5834\u5DE1\u6AA2\u7D00\u9304\u55CE\uFF1F\u5EFA\u8B70\u5148\u532F\u51FA CSV \u5099\u4EFD\u3002",
+    noExportAlert: "\u76EE\u524D\u6C92\u6709\u4EFB\u4F55\u7D00\u9304\u53EF\u532F\u51FA\uFF01",
+    lblLoc: "\u4F4D\u7F6E\uFF1A",
+    lblDeg: "\u7A0B\u5EA6\uFF1A",
+    lblNote: "\u5099\u8A3B\uFF1A",
+    lblNone: "\u7121",
+    headers: [
+      "\u6642\u9593", "\u7403\u5834", "\u6D1E\u5225", "\u5340\u57DF",
+      "\u96DC\u8349\u7A2E\u985E", "\u5206\u4F48\u7A0B\u5EA6", "\u7DEF\u5EA6", "\u7D93\u5EA6", "\u5099\u8A3B"
+    ]
+  };
+
+  const WEEDS = [
+    { name: "\u96D9\u7A57\u96C0\u7A17", color: "#e53935" },
+    { name: "\u5169\u8033\u8349", color: "#fb8c00" },
+    { name: "\u99AC\u5510\u5C6C (Crabgrass)", color: "#8e24aa" },
+    { name: "\u6C42\u7C73\u8349\u5C6C", color: "#00897b" },
+    { name: "\u7A17\u8349", color: "#3949ab" },
+    { name: "\u725B\u7B4B\u8349", color: "#d81b60" },
+    { name: "\u9999\u9644\u5B50 (\u838E\u8349)", color: "#6d4c41" },
+    { name: "\u65E9\u719F\u79BE", color: "#00acc1" },
+    { name: "\u95CA\u8449\u96DC\u8349", color: "#43a047" },
+    { name: "\u5176\u4ED6 (\u8ACB\u586B\u5099\u8A3B)", color: "#546e7a" }
+  ];
+
+  const ZONES = [
+    "\u7403\u9053 (Tifway 419)",
+    "\u9577\u8349\u5340 (Rough)",
+    "\u679C\u5DBA\u908A (Collar)",
+    "\u679C\u5DBA (TifDwarf)",
+    "\u767C\u7403\u53F0 (Tee)",
+    "\u6C99\u5751/\u6C34\u969C\u7919\u908A"
+  ];
+
+  const DENSITIES = [
+    "\u96F6\u661F\u55AE\u682A",
+    "\u5C0F\u9762\u7A4D\u6591\u584A",
+    "\u5927\u9762\u7A4D\u8513\u5EF6"
+  ];
+
+  const CHIANAN_CENTER = [23.1695, 120.3705];
+
+  function populateUI() {
+    document.title = TXT.title;
+    document.getElementById('appTitle').innerText = TXT.title;
+    document.getElementById('btnHome').innerText = TXT.btnHome;
+    document.getElementById('btnGps').innerText = TXT.btnGps;
+    document.getElementById('btnExport').innerText = TXT.btnExport;
+    document.getElementById('btnClear').innerText = TXT.btnClear;
+    document.getElementById('coordDisplay').innerText = TXT.coordInit;
+    document.getElementById('note').placeholder = TXT.notePlaceholder;
+    document.getElementById('btnSave').innerText = TXT.btnSave;
+
+    const weedSel = document.getElementById('weedType');
+    WEEDS.forEach(w => {
+      const opt = document.createElement('option');
+      opt.value = w.name;
+      opt.innerText = w.name;
+      weedSel.appendChild(opt);
+    });
+
+    const holeSel = document.getElementById('holeNum');
+    for (let i = 1; i <= 18; i++) {
+      const opt = document.createElement('option');
+      const label = "\u7B2C" + i + "\u6D1E";
+      opt.value = label;
+      opt.innerText = label;
+      holeSel.appendChild(opt);
+    }
+    const extraOpt = document.createElement('option');
+    extraOpt.value = "\u7DF4\u7FD2\u679C\u5DBA/\u6703\u9928\u5468\u908A";
+    extraOpt.innerText = "\u7DF4\u7FD2\u679C\u5DBA/\u6703\u9928";
+    holeSel.appendChild(extraOpt);
+
+    const zoneSel = document.getElementById('zoneType');
+    ZONES.forEach(z => {
+      const opt = document.createElement('option');
+      opt.value = z;
+      opt.innerText = z;
+      zoneSel.appendChild(opt);
+    });
+
+    const denSel = document.getElementById('density');
+    DENSITIES.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d;
+      opt.innerText = d;
+      denSel.appendChild(opt);
+    });
+  }
+
+  populateUI();
+  const leafletVer = "1.9.4";
+  const cdnList = [
+    "https://" + ["unpkg", "com"].join(".") + "/leaflet" + String.fromCharCode(64) + leafletVer + "/dist/",
+    "https://" + ["cdnjs", "cloudflare", "com"].join(".") + "/ajax/libs/leaflet/" + leafletVer + "/"
+  ];
+
+  function loadLeaflet(index) {
+    if (index >= cdnList.length) {
+      document.getElementById('coordDisplay').innerText = "地圖引擎載入失敗，請檢查網路";
+      return;
+    }
+    const base = cdnList[index];
+    const cssLink = document.createElement("link");
+    cssLink.rel = "stylesheet";
+    cssLink.href = base + "leaflet.css";
+    document.head.appendChild(cssLink);
+
+    const scriptTag = document.createElement("script");
+    scriptTag.src = base + "leaflet.js";
+    scriptTag.onload = initApp;
+    scriptTag.onerror = function() {
+      loadLeaflet(index + 1);
+    };
+    document.body.appendChild(scriptTag);
+  }
+
+  loadLeaflet(0);
+
+  let map, markersLayer, selectedLatLng = null, tempMarker = null;
+  let records = JSON.parse(localStorage.getItem('chiananWeedRecords') || '[]');
+
+  function getWeedColor(name) {
+    const found = WEEDS.find(w => w.name === name);
+    return found ? found.color : "#333333";
+  }
+
+  function initApp() {
+    map = L.map('map').setView(CHIANAN_CENTER, 16);
+
+    const eHost = ["server", "arcgisonline", "com"].join(".");
+    const ePath = "/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+    const satLayer = L.tileLayer("https://" + eHost + ePath, {
+      attribution: "Esri",
+      maxZoom: 19
+    });
+
+    const oHost = ["tile", "openstreetmap", "org"].join(".");
+    const osmLayer = L.tileLayer("https://" + oHost + "/{z}/{x}/{y}.png", {
+      attribution: "OSM",
+      maxZoom: 19
+    });
+
+    satLayer.addTo(map);
+
+    const baseMaps = {
+      "\u885B\u661F\u5F71\u50CF": satLayer,
+      "\u4E00\u822C\u5730\u5716": osmLayer
+    };
+    L.control.layers(baseMaps).addTo(map);
+
+    markersLayer = L.layerGroup().addTo(map);
+
+    map.on('click', function(e) {
+      setTargetLocation(e.latlng.lat, e.latlng.lng);
+    });
+
+    saveAndRender();
+
+    setTimeout(function() {
+      if (map) map.invalidateSize();
+    }, 300);
+  }
+
+  function resetToCourse() {
+    if (map) {
+      map.invalidateSize();
+      map.setView(CHIANAN_CENTER, 16);
+    }
+  }
+
+  function setTargetLocation(lat, lng) {
+    selectedLatLng = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    document.getElementById('coordDisplay').innerText = TXT.coordPrefix + selectedLatLng.lat + ", " + selectedLatLng.lng;
+
+    if (tempMarker) map.removeLayer(tempMarker);
+    tempMarker = L.marker([selectedLatLng.lat, selectedLatLng.lng]).addTo(map)
+      .bindPopup(TXT.readyPopup).openPopup();
+  }
+
+  function locateUser() {
+    if (!navigator.geolocation) {
+      alert(TXT.noGpsAlert);
+      return;
+    }
+    document.getElementById('coordDisplay').innerText = TXT.coordLoading;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        map.setView([latitude, longitude], 19);
+        setTargetLocation(latitude, longitude);
+      },
+      (err) => {
+        alert(TXT.gpsErrAlert + " (" + err.code + ": " + err.message + ")");
+        document.getElementById('coordDisplay').innerText = TXT.coordFail;
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+    );
+  }
+
+  function addRecord() {
+    if (!selectedLatLng) {
+      alert(TXT.noCoordAlert);
+      return;
+    }
+    const record = {
+      id: Date.now(),
+      time: new Date().toLocaleString('zh-TW', { hour12: false }),
+      lat: selectedLatLng.lat,
+      lng: selectedLatLng.lng,
+      weed: document.getElementById('weedType').value,
+      hole: document.getElementById('holeNum').value,
+      zone: document.getElementById('zoneType').value,
+      density: document.getElementById('density').value,
+      note: document.getElementById('note').value.trim()
+    };
+    records.unshift(record);
+    saveAndRender();
+    document.getElementById('note').value = '';
+    if (tempMarker) { map.removeLayer(tempMarker); tempMarker = null; }
+  }
+
+  function deleteRecord(id) {
+    records = records.filter(r => r.id !== id);
+    saveAndRender();
+  }
+
+  function clearAll() {
+    if (confirm(TXT.clearConfirm)) {
+      records = [];
+      saveAndRender();
+    }
+  }
+
+  function saveAndRender() {
+    localStorage.setItem('chiananWeedRecords', JSON.stringify(records));
+    if (!markersLayer) return;
+    markersLayer.clearLayers();
+    const listEl = document.getElementById('recordList');
+    listEl.innerHTML = '';
+
+    records.forEach(r => {
+      const color = getWeedColor(r.weed);
+      const circle = L.circleMarker([r.lat, r.lng], {
+        radius: 8, fillColor: color, color: "#fff", weight: 2, opacity: 1, fillOpacity: 0.9
+      }).bindPopup(
+        "<b>" + r.weed + "</b><br/>" +
+        TXT.lblLoc + r.hole + " - " + r.zone + "<br/>" +
+        TXT.lblDeg + r.density + "<br/>" +
+        TXT.lblNote + (r.note || TXT.lblNone) + "<br/>" +
+        "<small>" + r.time + "</small>"
+      );
+      markersLayer.addLayer(circle);
+
+      const item = document.createElement('div');
+      item.className = 'record-item';
+      item.innerHTML =
+        '<div onclick="map.setView([' + r.lat + ', ' + r.lng + '], 19)" style="cursor:pointer; flex:1;">' +
+          '<span class="tag" style="background:' + color + '">' + r.weed + '</span>' +
+          '<b>' + r.hole + '</b> (' + r.zone + ' / ' + r.density + ')' +
+          '<div style="color:#666; font-size:11px;">' + (r.note ? r.note + ' | ' : '') + r.lat + ', ' + r.lng + '</div>' +
+        '</div>' +
+        '<a href="javascript:void(0)" class="del-link" onclick="deleteRecord(' + r.id + ')">\u2715</a>';
+      listEl.appendChild(item);
+    });
+
+    document.getElementById('countDisplay').innerText = TXT.countPrefix + records.length + TXT.countSuffix;
+  }
+
+  function exportCSV() {
+    if (records.length === 0) {
+      alert(TXT.noExportAlert);
+      return;
+    }
+    const rows = records.map(r => [
+      '"' + r.time + '"',
+      '"' + TXT.courseName + '"',
+      '"' + r.hole + '"',
+      '"' + r.zone + '"',
+      '"' + r.weed + '"',
+      '"' + r.density + '"',
+      r.lat,
+      r.lng,
+      '"' + r.note.replace(/"/g, '""') + '"'
+    ]);
+
+    const csvContent = "\uFEFF" + [TXT.headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = TXT.filePrefix + new Date().toISOString().slice(0, 10) + ".csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+</body>
+</html>
